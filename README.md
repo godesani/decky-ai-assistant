@@ -5,20 +5,34 @@ A Korean-first, unofficial Decky plugin for Codex, Claude Code and Gemini via An
 
 [설치 ZIP 다운로드](https://github.com/godesani/decky-ai-assistant/releases/latest/download/Decky-AI-Assistant.zip) · [릴리스](https://github.com/godesani/decky-ai-assistant/releases) · [문제 신고](https://github.com/godesani/decky-ai-assistant/issues)
 
-**v0.9.9 · 초기 공개판** — SteamOS x86-64의 스팀덱 한 대와 아이폰에서 세 서비스의 휴대폰 연결, 켜기와 끄기를 확인했습니다. 새 기기의 첫 설치와 브라우저 로그인, 실물 버튼 녹음은 추가 검증 중입니다. 원격 제어는 실험 기능입니다.
+**v0.9.10 · 초기 공개판** — SteamOS x86-64의 스팀덱 한 대와 아이폰에서 확인했습니다. 앱을 처음 쓰는 상태에서 게임 모드만으로 세 AI를 설치하고 로그인했습니다. 실물 버튼 녹음과 다른 기기는 추가 검증 중입니다. 원격 제어는 실험 기능입니다.
 
 ## 스팀덱 한 대로 시작하기
 
 1. [Decky Loader](https://decky.xyz/)가 설치된 기기에서 위 **설치 ZIP**을 받습니다. GitHub의 Source code 압축은 플러그인 설치용이 아닙니다. 기존 비공개 시험판을 쓰던 경우 중복 단축키를 피하려면 시험판 플러그인을 먼저 끄고 제거하세요.
 2. 게임 모드에서 … → Decky → 설정 → 개발자 모드를 켠 뒤 Developer → Install Plugin from ZIP에서 받은 파일을 선택합니다.
-3. **데스크톱 모드**로 전환하고 앱 메뉴에서 **Decky AI Assistant 로그인**을 실행하세요. Mac이나 SSH는 필요 없습니다. 메뉴가 없다면 Konsole에서 다음 명령을 실행하세요.
+3. Decky에서 **Decky AI Assistant**를 열고 사용할 AI를 고른 뒤 **계정 및 설치**에서 로그인하세요. 데스크톱 모드, Mac, SSH는 필요 없습니다. CLI가 없으면 공식 배포처에서 먼저 설치하며 몇 분 걸릴 수 있습니다.
+
+| AI | 권하는 방법 | 순서 |
+|---|---|---|
+| OpenAI Codex | **스팀덱에서 로그인** | Steam 브라우저에 열린 공식 화면에서 로그인하면 자동으로 끝납니다. |
+| Claude Code · Gemini | **폰으로 로그인** | 폰 카메라로 QR을 찍고 → 공식 로그인 화면에서 로그인 → 나온 코드를 복사해 앞 페이지에 붙여 넣고 보냅니다. 폰과 스팀덱이 같은 와이파이에 있어야 합니다. |
+
+4. 「로그인됨」이 보이면 AI를 켜세요. 선택하지 않은 AI는 실행하지 않으므로 「고르면 확인」으로 표시됩니다. 서비스 변경 시 음성 입력이 꺼지므로 다시 켜세요. 로그인과 사용 한도는 서비스마다 다릅니다. 계정에 따라 추가 비용이나 조직의 승인이 필요할 수 있습니다.
+
+**로그인이 안 될 때**
+
+- Claude의 구글 로그인은 Steam 브라우저에서 검은 화면으로 멈춥니다. **폰으로 로그인**을 사용하세요.
+- Codex의 **폰으로 로그인**은 ChatGPT 보안 설정이나 워크스페이스 관리자가 기기 코드 로그인을 허용한 계정만 됩니다. 관리자에게 문의하라고 나오면 취소하고 **스팀덱에서 로그인**을 사용하세요.
+- 로그인은 10분(Codex 기기 코드는 15분) 안에 마치세요. 비밀번호나 인증 코드를 이슈에 올리지 마세요.
+
+### 데스크톱 모드가 필요한 경우
+
+한국어 음성 인식 설치와 Claude 휴대폰 연결의 처음 설정은 데스크톱 모드에서 합니다. 앱 메뉴에서 **Decky AI Assistant 로그인**을 실행하고 번호를 고르세요. ① Codex ② Claude Code ③ Gemini ④ 한국어 음성 인식 ⑤ Claude 휴대폰 연결 처음 설정. 메뉴가 없다면 Konsole에서 다음 명령을 실행하세요.
 
 ```bash
 bash "$HOME/homebrew/plugins/decky-ai-assistant/setup.sh"
 ```
-
-4. 필요한 번호를 고르세요. ① Codex ② Claude Code ③ Gemini ④ 한국어 음성 인식 ⑤ Claude 휴대폰 연결 처음 설정. 항목별로 메뉴를 다시 실행하세요. CLI가 없으면 공식 배포처에서 설치합니다. 계정 인증은 각 서비스의 브라우저 또는 CLI에서 직접 진행하세요. 비밀번호나 인증 코드를 이슈에 올리지 마세요.
-5. 게임 모드로 돌아와 사용할 AI를 선택하고 **계정 및 설치 → 고른 AI 로그인 확인**을 누릅니다. 「로그인됨」이 보이면 AI를 켜세요. 선택하지 않은 AI는 실행하지 않으므로 「고르면 확인」으로 표시됩니다. 서비스 변경 시 음성 입력이 꺼지므로 다시 켜세요. 로그인과 사용 한도는 서비스마다 다릅니다. 계정에 따라 추가 비용이나 조직의 승인이 필요할 수 있습니다.
 
 ### 음성 또는 텍스트 명령
 
@@ -45,7 +59,8 @@ bash "$HOME/homebrew/plugins/decky-ai-assistant/setup.sh"
 
 ## 설치 범위와 개인정보
 
-- 연결 QR은 스팀덱 안에서 만들며 코드를 외부로 보내지 않습니다.
+- QR은 모두 스팀덱 안에서 만듭니다.
+- Claude와 Gemini의 **폰으로 로그인**은 로그인을 기다리는 동안만 스팀덱의 와이파이 주소에 임시 페이지를 엽니다. 추측하기 어려운 주소를 쓰고 코드를 한 번만 받으며, 받은 코드는 저장하지 않고 공식 CLI에 전달합니다. **이 페이지는 암호화되지 않은 HTTP입니다.** 같은 와이파이에서 통신을 엿보거나 바꿀 수 있는 사람이 있으면 페이지 주소와 코드를 보거나, 가짜 로그인 화면으로 바꿔치기할 수 있습니다. 코드만으로는 로그인할 수 없도록 각 CLI가 PKCE를 사용하지만, 집처럼 믿을 수 있는 와이파이에서만 쓰고 로그인 화면의 주소가 claude.ai 또는 accounts.google.com인지 확인하세요. 공용 와이파이에서는 데스크톱 모드에서 로그인하세요.
 - 기본 경로는 `~/.local/share/decky-ai-assistant`입니다. 기존 `~/.local/share/decky-codex-ai`만 있으면 그대로 재사용합니다. tasks/는 공용 작업 폴더입니다. 다른 AI도 접근할 수 있으므로 개인 문서나 비밀 키를 넣지 마세요.
 - 로컬 음성 인식은 [whisper.cpp small Q5](https://huggingface.co/ggerganov/whisper.cpp)와 pywhispercpp를 사용합니다. 녹음은 메모리에서 처리합니다. 전송한 텍스트와 AI가 작업에 사용하는 정보는 해당 서비스에서 처리하며 각 CLI가 대화나 로그를 저장할 수 있습니다.
 - 셸 스크립트는 실행한 항목만 다운로드합니다. [Codex](https://github.com/openai/codex/releases/tag/rust-v0.180.0), [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/install/)는 각 공급자의 배포·사용 조건을 따릅니다. SteamOS Python 3.14 및 Konsole 기준입니다. CLI 버전 변경과 SteamOS 업데이트에 따라 재설치가 필요할 수 있습니다.

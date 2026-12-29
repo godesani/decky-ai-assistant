@@ -1,9 +1,11 @@
-import asyncio as a
+import asyncio as a,tempfile
 import contextlib, json, os, signal, time, glob, re
 from pathlib import Path
 import decky
 
-import pwd, shutil
+import pwd, shutil, sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from phone import PhonePage
 USER=pwd.getpwuid(os.getuid())
 HOME=Path(USER.pw_dir)
 ROOT=HOME/'.local/share/decky-ai-assistant'
@@ -21,15 +23,32 @@ RUNTIME=f"/run/user/{os.getuid()}"
 NAME='Decky AI Assistant'
 MARK=ROOT/'remote.json'
 READY_WAIT=20
+LOGIN_WAIT=600
+# The only page each login may open. It must return to this device, so no code has to be pasted.
+LOGIN_URL={k:re.compile(r'https://(?:'+host+r')/[!-~]*redirect_uri=http%3A%2F%2F(?:localhost|127\.0\.0\.1)%3A\d+[!-~]*')
+    for k,host in dict(codex=r'auth\.openai\.com',claude=r'claude\.(?:ai|com)',gemini=r'accounts\.google\.com').items()}
+LOGIN=dict(codex=('login',),claude=('auth','login','--claudeai'),gemini=('login',))
+# The other way: sign in on a phone and send back the code the page shows. Steam's browser
+# cannot finish Google sign-in on claude.ai because its pop-up loses the page that opened it.
+PHONE=dict(codex=('login','--device-auth'),claude=('auth','login','--claudeai'),gemini=('login','--no-browser'))
+PHONE_URL=dict(claude=re.compile(r'https://claude\.(?:ai|com)/[!-~]+'),gemini=re.compile(r'https://accounts\.google\.com/[!-~]+'))
+# Codex works the other way round: its own page asks for the short code shown on this device.
+DEVICE_URL='https://auth.openai.com/codex/device'
+DEVICE_CODE=re.compile(r'(?m)^\s*([A-Z0-9]{4}-[A-Z0-9]{4,6})\s')
+DEVICE_WAIT=900
+ANSI=re.compile(r'\x1b\[[0-9;]*m')
+NAMES=dict(claude='Claude Code',gemini='Google Gemini')
+# Stands in for the browser: notes the page so Steam's own browser can open it.
+OPENER='#!/bin/sh\nprintf "%s\\n" "$1" >> "${0%/*}/url"\n'
 KEYS={'L4':(13,2),'R4':(13,4),'L5':(9,128),'R5':(10,1)}
 ENV=dict(HOME=str(HOME),USER=USER.pw_name,XDG_RUNTIME_DIR=RUNTIME,
          DBUS_SESSION_BUS_ADDRESS=f'unix:path={RUNTIME}/bus',PATH=PATH,LANG='C.UTF-8',OPENBLAS_NUM_THREADS='1')
 # Antigravity uses a separate profile for SSH logins. Only probe the
 # existing noninteractive profile after the desktop keyring check fails.
 AGY_ENV=dict(ENV)
-async def proc(*args):
-    return await a.create_subprocess_exec(*args,cwd=TASK,env=AGY_ENV if args[0]==cli('gemini') else ENV,start_new_session=True,
-        stdin=a.subprocess.PIPE,stdout=a.subprocess.PIPE,stderr=a.subprocess.DEVNULL)
+async def proc(*args,merge=False,extra=None):
+    return await a.create_subprocess_exec(*args,cwd=TASK,env=dict(AGY_ENV if args[0]==cli('gemini') else ENV,**(extra or {})),start_new_session=True,
+        stdin=a.subprocess.PIPE,stdout=a.subprocess.PIPE,stderr=a.subprocess.STDOUT if merge else a.subprocess.DEVNULL)
 
 async def end(p):
     if p.returncode is None:
@@ -60,6 +79,8 @@ class Plugin:
     async def _main(self):
         if os.getuid()==0: raise RuntimeError('Do not run as root')
         TASK.mkdir(mode=0o700,parents=True,exist_ok=True)
+        # A sign-in cut off by a plugin reload cannot remove its own folder.
+        for left in ROOT.glob('login-*'): shutil.rmtree(left,ignore_errors=True)
         self.provider='codex'
         self.accounts={k:'확인 전' for k in CHECK}
         self.models=[]
@@ -86,6 +107,8 @@ class Plugin:
         self.remote_watch=None
         self.remote_out=b''
         self.remote_pid=0
+        self.login=dict(step='',url='')
+        self.login_job=None
         self.guide=''
         self.rev=0
         await self._adopt()
@@ -103,7 +126,7 @@ class Plugin:
         return dict(provider=self.provider,accounts=self.accounts,desktop=self.desktop,voice=(ROOT/'ko.bin').is_file() and (ROOT/'libs/pywhispercpp').is_dir(),models=self.models,model=self.model,on=self.on,keys=self.keys,tts=self.tts,hid=self.hid,phase=self.phase,
             text=self.text,answer=self.answer,remote=self.remote,rev=self.rev,
             code=self.code if time.monotonic()<self.expiry else '',
-            qr=self.qr if time.monotonic()<self.expiry else '',guide=self.guide)
+            qr=self.qr if time.monotonic()<self.expiry else '',guide=self.guide,login=self.login)
 
     def _notice(self,phase):
         self.phase=phase
@@ -205,6 +228,81 @@ class Plugin:
         for k in CHECK:
             if k!=self.provider: self.accounts[k]='고르면 확인' if shutil.which(cli(k),path=PATH) else '미설치'
         await self._check(self.provider)
+
+    async def _login(self,key,phone=False):
+        # Install the official CLI if needed, then let it finish in Steam's browser or on a phone.
+        try:
+            if not shutil.which(cli(key),path=PATH):
+                self.login=dict(step='install',url='')
+                try: await run('/usr/bin/bash' if Path('/usr/bin/bash').exists() else 'bash',str(SETUP),key,'--install-only',limit=1800)
+                finally:
+                    for left in ROOT.glob('login-setup.*'): shutil.rmtree(left,ignore_errors=True)
+            # Starting a new Codex sign-in revokes the current one, so never start it needlessly.
+            if await self._check(key):
+                self.login=dict(step='done',url='')
+                return
+            self.login=dict(step='open',url='')
+            with tempfile.TemporaryDirectory(prefix='login-',dir=ROOT) as box:
+                opener,note=Path(box)/'xdg-open',Path(box)/'url'
+                opener.write_text(OPENER)
+                opener.chmod(0o700)
+                extra=dict(BROWSER=str(opener),PATH=f'{box}:{PATH}')
+                if key=='gemini':
+                    # Antigravity asks for a pasted code when it sees SSH or no display.
+                    AGY_ENV.pop('SSH_CLIENT',None)
+                    extra['DISPLAY']=':0'
+                p=await proc(cli(key),*(PHONE if phone else LOGIN)[key],merge=True,extra=extra)
+                text=''
+                async def drain():
+                    nonlocal text
+                    while chunk:=await p.stdout.read(4096): text=(text+chunk.decode(errors='replace'))[-16384:]
+                jobs=[a.create_task(drain()),a.create_task(p.wait())]
+                async def paste(code):
+                    p.stdin.write(code.encode()+b'\n')
+                    await p.stdin.drain()
+                    self.login=dict(step='check',url='')
+                page=None
+                try:
+                    async with a.timeout(DEVICE_WAIT if phone and key=='codex' else LOGIN_WAIT):
+                        while not jobs[1].done():
+                            await a.wait(jobs[1:],timeout=.3)
+                            if page or self.login['url'] or self.login.get('link'): continue
+                            if phone and key=='codex':
+                                plain=ANSI.sub('',text)
+                                if DEVICE_URL in plain and (m:=DEVICE_CODE.search(plain)):
+                                    self.login=dict(step='device',url='',link=DEVICE_URL,code=m[1])
+                                continue
+                            if phone:
+                                if (m:=PHONE_URL[key].search(text)) and m.end()<len(text):
+                                    page=await PhonePage(NAMES[key],m.group(),paste).__aenter__()
+                                    self.login=dict(step='phone',url='',link=page.link)
+                                continue
+                            for seen in (note.read_text() if note.exists() else '',text):
+                                # Wait for the whitespace after the link so a split read cannot truncate it.
+                                if (m:=LOGIN_URL[key].search(seen)) and m.end()<len(seen):
+                                    self.login=dict(step='wait',url=m.group())
+                                    break
+                    code=jobs[1].result()
+                finally:
+                    for job in jobs: job.cancel()
+                    if page: await page.__aexit__()
+                    await end(p)
+            ok=await self._check(key)
+            self.login=dict(step='done' if ok and code==0 else 'fail',url='')
+        except a.CancelledError:
+            self.login=dict(step='',url='')
+            raise
+        except TimeoutError: self.login=dict(step='late',url='')
+        except Exception as e:
+            decky.logger.warning('login '+self.login['step']+' '+type(e).__name__)
+            self.login=dict(step='installfail' if self.login['step']=='install' else 'fail',url='')
+
+    async def _login_stop(self):
+        job,self.login_job=self.login_job,None
+        if job and not job.done():
+            job.cancel()
+            with contextlib.suppress(a.CancelledError): await job
+        self.login=dict(step='',url='')
 
     async def _models(self):
         if self.models: return
@@ -403,6 +501,11 @@ class Plugin:
                     await self._refresh()
                     if self.provider=='gemini' and self.accounts['gemini']=='로그인됨':
                         with contextlib.suppress(Exception): await self._models()
+                elif op in ('login','login_phone') and (op=='login' or self.provider in PHONE):
+                    if not self.login_job or self.login_job.done():
+                        self.login=dict(step='open',url='')
+                        self.login_job=a.create_task(self._login(self.provider,op=='login_phone'))
+                elif op=='login_stop': await self._login_stop()
                 elif op=='setup' and value in (*CHECK,'voice','trust'):
                     self.desktop=await self._desktop()
                     if not self.desktop: self._notice('데스크톱 모드에서 실행하세요')
@@ -411,6 +514,7 @@ class Plugin:
                         self._notice('Konsole에서 마친 뒤 로그인 확인을 누르세요')
                 elif op=='provider' and value in CHECK:
                     if self.on or self.remote: await self._off()
+                    await self._login_stop()
                     self.provider=value
                     await self._check(value)
                     if value=='gemini' and self.accounts[value]=='로그인됨':
@@ -446,4 +550,5 @@ class Plugin:
             if 'X-DeckyAI=true' in self.entry.read_text(): self.entry.unlink()
 
     async def _unload(self):
+        await self._login_stop()
         await self._off()

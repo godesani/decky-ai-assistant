@@ -8,7 +8,8 @@ if [[ ! -d $root && -d $HOME/.local/share/decky-codex-ai ]]; then root="$HOME/.l
 mkdir -p "$root"/{bin,tasks} "$HOME/.local/bin"
 cd "$root/tasks"
 export PATH="$root/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-tmp=$(mktemp -d)
+# Decky may stop an install without letting the trap run, so it cleans this folder itself.
+if [[ ${2:-} == --install-only ]]; then tmp=$(mktemp -d "$root/login-setup.XXXXXX"); else tmp=$(mktemp -d); fi
 trap 'rm -rf -- "$tmp"' EXIT
 fetch(){ curl -fL --proto '=https' --proto-redir '=https' --retry 2 "$1" -o "$2"; }
 choice=${1:-}
@@ -33,19 +34,19 @@ PY
    echo "$hash  $tmp/codex.tgz" | sha256sum -c -
    tar -xzf "$tmp/codex.tgz" -C "$root" --no-same-owner
   fi
-  codex login ;;
+  [[ ${2:-} == --install-only ]] || codex login ;;
  2|claude)
   if ! command -v claude >/dev/null; then
    fetch https://claude.ai/install.sh "$tmp/claude.sh"
    bash "$tmp/claude.sh"
   fi
-  claude auth login --claudeai ;;
+  [[ ${2:-} == --install-only ]] || claude auth login --claudeai ;;
  3|gemini)
   if ! command -v agy >/dev/null; then
    fetch https://antigravity.google/cli/install.sh "$tmp/agy.sh"
    bash "$tmp/agy.sh" --dir "$HOME/.local/bin"
   fi
-  agy login ;;
+  [[ ${2:-} == --install-only ]] || agy login ;;
  5|trust) echo "Claude Code에서 작업 폴더를 확인하고 신뢰할 경우에만 승인하세요. 이후 /exit 로 종료하세요."
   claude
   echo
