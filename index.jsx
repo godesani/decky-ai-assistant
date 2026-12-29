@@ -1,7 +1,12 @@
 import {callable,definePlugin,toaster} from '@decky/api'
-import {PanelSection as Group,PanelSectionRow as Row,ButtonItem,ToggleField,DropdownItem,TextField} from '@decky/ui'
+import {PanelSection as Group,PanelSectionRow as Row,ButtonItem,ToggleField,DropdownItemInternal,TextField} from '@decky/ui'
 const React=SP_REACT
 const {useState,useEffect}=React
+function DropdownItem(props){
+ if(DropdownItemInternal)return <DropdownItemInternal childrenContainerWidth="min" {...props}/>
+ const opts=props.rgOptions,idx=opts.findIndex(x=>x.data===props.selectedOption)
+ return <ButtonItem layout="below" disabled={props.disabled} onClick={()=>props.onChange(opts[(idx+1)%opts.length])}>{props.label} · {opts[idx]?.label} ›</ButtonItem>
+}
 const status=callable("state"),act=callable("action")
 const names={codex:'OpenAI Codex',claude:'Claude Code',gemini:'Google Gemini'}
 const apps={codex:'ChatGPT',claude:'Claude',gemini:'Antigravity'}
