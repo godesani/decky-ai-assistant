@@ -1,0 +1,5 @@
+Decky AI Assistant 0.9.8 — original project code MIT, godesani.
+Bundled @decky/api 1.1.3 and @decky/ui 5.0.4 remain LGPL-2.1.
+Source and relinking instructions: https://github.com/godesani/decky-ai-assistant
+Replace packages under node_modules/@decky, then run node build.cjs.
+React is provided by Steam. No provider binaries, models or credentials included.

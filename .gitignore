@@ -1,0 +1,16 @@
+node_modules/
+__pycache__/
+*.pyc
+*.zip
+*.env
+.env*
+.DS_Store
+controls.json
+*.log
+*.pem
+*.key
+*.wav
+*.bin
+*.pcm
+node_modules
+SHA256SUMS
