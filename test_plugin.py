@@ -12,13 +12,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         base=Path(folder.name)
         self.calls=[]
+        self.ps=''
         async def fake(*args,**kwargs):
             self.calls.append(args)
-            if 'pair' in args: return '{"manualPairingCode":"TEST-ONLY"}'
+            if '-U' in args: return self.ps
+            if 'pair' in args: return '{"pairingCode":"TEST-QR","manualPairingCode":"TEST-ONLY"}'
             if 'models' in args: return 'gemini-test-medium Test'
             if 'status' in args: return 'Daemon status: inactive'
             return 'ok'
-        mock=patch.multiple(main,HOME=base,ROOT=base,TASK=base/'tasks',run=fake,cli=lambda x:x)
+        mock=patch.multiple(main,HOME=base,ROOT=base,TASK=base/'tasks',MARK=base/'remote.json',READY_WAIT=.1,run=fake,cli=lambda x:x)
         mock.start()
         self.addCleanup(mock.stop)
         self.p=main.Plugin()
@@ -51,9 +53,12 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.p.remote)
         await self.p._pair()
         self.assertEqual((await self.p.state())['code'],'TEST-ONLY')
+        self.assertEqual((await self.p.state())['qr'],'TEST-QR')
+        self.assertTrue(main.MARK.exists())
         await self.p._off()
         self.assertFalse(self.p.remote)
-        self.assertEqual(self.calls[-1],('codex','remote-control','stop'))
+        self.assertIn(('codex','remote-control','stop'),self.calls)
+        self.assertFalse(main.MARK.exists())
         self.assertFalse((await self.p.state())['code'])
 
     async def test_google_session(self):
@@ -61,17 +66,36 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.p._pair()
         self.assertIn('--session',self.calls[-1])
         await self.p._off()
-        self.assertEqual(self.calls[-1],('gemini','remote-control','stop'))
+        self.assertIn(('gemini','remote-control','stop'),self.calls)
+
+    async def test_adopt_and_sweep(self):
+        main.MARK.write_text('{"provider":"codex","pid":0}')
+        self.ps=' 11 /x/codex app-server --remote-control --listen unix://\n 12 /x/codex app-server daemon pid-update-loop\n'
+        await self.p._adopt()
+        self.assertTrue(self.p.remote)
+        with patch.object(os,'kill') as kill:
+            await self.p._sweep()
+            kill.assert_not_called()
+            self.ps=' 12 /x/codex app-server daemon pid-update-loop\n 13 sh -c codex app-server --remote-control\n'
+            await self.p._off()
+            self.assertEqual({c.args[0] for c in kill.call_args_list},{12})
+        self.assertFalse(self.p.remote)
+
+    async def test_claude_first_use(self):
+        with patch.object(main,'claude_ready',return_value=(True,False)): self.p._claude_guide()
+        self.assertIn('y/n',self.p.guide)
+        self.assertNotIn('신뢰',self.p.guide)
 
     async def test_claude_session(self):
         class Process:
+            pid=1
             stdout=asyncio.StreamReader()
             async def wait(self): return 0
         async def start(*args):
             self.calls.append(args)
             return Process()
         async def end(p): p.stdout.feed_eof()
-        with patch.multiple(main,proc=start,end=end):
+        with patch.multiple(main,proc=start,end=end,claude_ready=lambda:(True,True)):
             self.p.provider='claude'
             await self.p._pair()
             self.assertIn('session',self.calls[-1])

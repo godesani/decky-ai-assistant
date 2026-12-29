@@ -18,6 +18,9 @@ BIN=cli('codex')
 CHECK={'codex':['login','status'],'claude':['auth','status'],'gemini':['login','--status']}
 SETUP=Path(__file__).resolve().with_name("setup.sh")
 RUNTIME=f"/run/user/{os.getuid()}"
+NAME='Decky AI Assistant'
+MARK=ROOT/'remote.json'
+READY_WAIT=20
 KEYS={'L4':(13,2),'R4':(13,4),'L5':(9,128),'R5':(10,1)}
 ENV=dict(HOME=str(HOME),USER=USER.pw_name,XDG_RUNTIME_DIR=RUNTIME,
          DBUS_SESSION_BUS_ADDRESS=f'unix:path={RUNTIME}/bus',PATH=PATH,LANG='C.UTF-8',OPENBLAS_NUM_THREADS='1')
@@ -40,6 +43,15 @@ async def run(*args,data=b'',limit=30):
         if p.returncode: raise RuntimeError(Path(args[0]).name+' 실행 실패 · 로그인 및 연결 확인')
         return out.decode(errors='replace').strip()
     finally: await end(p)
+
+def claude_ready():
+    # What Claude Code has recorded for this folder. Read only: the user must answer both questions.
+    try:
+        c=json.loads((HOME/'.claude.json').read_text())
+        d=c.get('projects',{})
+        trust=any(d.get(str(x),{}).get('hasTrustDialogAccepted') for x in (TASK,*TASK.parents))
+        return bool(trust),bool(c.get('remoteDialogSeen'))
+    except Exception: return False,False
 
 def pressed(b,keys):
     return len(b)>=14 and b[:3]==b'\x01\x00\x09' and all(b[KEYS[k][0]]&KEYS[k][1] for k in keys)
@@ -64,7 +76,7 @@ class Plugin:
             self.model=c.get('gemini','')
         self.on=self.remote=self.hid=False
         self.phase='꺼짐'
-        self.text=self.answer=self.code=''
+        self.text=self.answer=self.code=self.qr=''
         self.expiry=0
         self.job=self.watch=None
         self.lock=a.Lock()
@@ -72,7 +84,12 @@ class Plugin:
         self.source=''
         self.remote_proc=None
         self.remote_watch=None
+        self.remote_out=b''
+        self.remote_pid=0
+        self.guide=''
         self.rev=0
+        await self._adopt()
+        await self._sweep()
         self.desktop=await self._desktop()
         self.entry=HOME/'.local/share/applications/decky-ai-assistant.desktop'
         if SETUP.parent.name=='decky-ai-assistant' and SETUP.parent.parent.name=='plugins':
@@ -85,7 +102,8 @@ class Plugin:
     async def state(self):
         return dict(provider=self.provider,accounts=self.accounts,desktop=self.desktop,voice=(ROOT/'ko.bin').is_file() and (ROOT/'libs/pywhispercpp').is_dir(),models=self.models,model=self.model,on=self.on,keys=self.keys,tts=self.tts,hid=self.hid,phase=self.phase,
             text=self.text,answer=self.answer,remote=self.remote,rev=self.rev,
-            code=self.code if time.monotonic()<self.expiry else '')
+            code=self.code if time.monotonic()<self.expiry else '',
+            qr=self.qr if time.monotonic()<self.expiry else '',guide=self.guide)
 
     def _notice(self,phase):
         self.phase=phase
@@ -183,7 +201,10 @@ class Plugin:
 
     async def _refresh(self):
         self.desktop=await self._desktop()
-        await a.gather(*(self._check(k) for k in CHECK))
+        # Run only the chosen AI; starting all three just to read a login wastes memory.
+        for k in CHECK:
+            if k!=self.provider: self.accounts[k]='고르면 확인' if shutil.which(cli(k),path=PATH) else '미설치'
+        await self._check(self.provider)
 
     async def _models(self):
         if self.models: return
@@ -231,37 +252,109 @@ class Plugin:
         self._notice('대기 중')
 
     async def _observe(self,p):
-        while await p.stdout.read(4096): pass
+        while chunk:=await p.stdout.read(4096):
+            if self.remote_proc==p: self.remote_out=(self.remote_out+chunk)[-8192:]
         await p.wait()
         if self.remote_proc==p:
+            self._mark()
+            self._claude_guide()
             self.remote=False
             self.remote_proc=None
-            self.code=''
-            self._notice("Claude 연결 종료 · 최초 실행은 데스크톱에서 폴더 신뢰 확인")
+            self.code=self.qr=''
+            self._notice('Claude 처음 설정 필요' if self.guide else 'Claude 원격 연결이 종료됐어요')
+
+    def _claude_guide(self):
+        trust,seen=claude_ready()
+        todo=[] if trust else ['작업 폴더 신뢰 확인']
+        if not seen: todo.append('원격 제어 사용 질문(y/n)')
+        self.guide='처음 한 번 설정이 필요해요: '+', '.join(todo)+'. 데스크톱 모드 → 앱 메뉴의 Decky AI Assistant 로그인 → 5번을 마친 뒤 다시 켜세요.' if todo else ''
+
+    def _mark(self,key='',pid=0):
+        # Remember what this plugin started so a crash or reload cannot orphan it.
+        with contextlib.suppress(OSError):
+            if key: MARK.write_text(json.dumps(dict(provider=key,pid=pid)))
+            else: MARK.unlink()
+
+    async def _ps(self):
+        rows=(await run(shutil.which('ps',path=PATH),'-ww','-U',str(os.getuid()),'-o','pid=,args=')).splitlines()
+        return [(int(n),args) for n,_,args in (r.strip().partition(' ') for r in rows)]
+
+    async def _sweep(self):
+        # Codex leaves its hourly update checker in memory after remote control stops.
+        # Keep it only while a Codex remote session is really running.
+        with contextlib.suppress(Exception):
+            if await self._alive('codex',0): return
+            for n,args in await self._ps():
+                if re.match(r'\S*/codex app-server daemon pid-update-loop\b',args):
+                    with contextlib.suppress(ProcessLookupError): os.kill(n,signal.SIGTERM)
+
+    async def _alive(self,key,pid):
+        if key=='gemini':
+            return 'daemon status: active' in (await run(cli(key),'remote-control','status')).lower()
+        for n,args in await self._ps():
+            if key=='codex' and re.match(r'\S*/codex app-server .*--remote-control\b',args): return True
+            if key=='claude' and n==pid and 'remote-control' in args and NAME in args: return True
+        return False
+
+    async def _adopt(self):
+        # Take back a remote session left over from an earlier run of this plugin.
+        try:
+            c=json.loads(MARK.read_text())
+            key,pid=c['provider'],int(c['pid'])
+            if key not in CHECK: raise ValueError(key)
+        except FileNotFoundError: return
+        except Exception: return self._mark()
+        try: alive=await self._alive(key,pid)
+        except Exception: return
+        if not alive: return self._mark()
+        self.provider=key
+        self.remote=True
+        self.remote_pid=pid
+        self._notice('이전 원격 연결이 켜져 있어요')
 
     async def _disconnect(self):
         if not self.remote: return
         if self.provider=='claude':
             p,self.remote_proc=self.remote_proc,None
             if p: await end(p)
+            elif self.remote_pid and await self._alive('claude',self.remote_pid):
+                with contextlib.suppress(ProcessLookupError): os.killpg(self.remote_pid,signal.SIGKILL)
         elif self.provider=='gemini':
             await run(cli('gemini'),'remote-control','stop')
         else:
             await run(cli('codex'),'remote-control','stop')
+            await self._sweep()
         self.remote=False
-        self.code=''
+        self.remote_pid=0
+        self._mark()
+        self.code=self.qr=self.guide=''
 
     async def _pair(self):
         key=self.provider
         if not await self._check(key): raise RuntimeError('login')
+        self.guide=''
         if key=='claude':
             if self.remote:
                 self.expiry=time.monotonic()+120
                 return
-            p=await proc(cli(key),'remote-control','--spawn','session','--permission-mode','default','--name','Decky AI Assistant')
+            p=await proc(cli(key),'remote-control','--spawn','session','--permission-mode','default','--name',NAME)
+            self.remote_out=b''
             self.remote_proc=p
             self.remote=True
+            self._mark(key,p.pid)
             self.remote_watch=a.create_task(self._observe(p))
+            until=time.monotonic()+READY_WAIT
+            while time.monotonic()<until and self.remote_proc==p and b'claude.ai/code/' not in self.remote_out: await a.sleep(.2)
+            if self.remote_proc!=p: return
+            if b'claude.ai/code/' not in self.remote_out:
+                # Still waiting on a question the panel cannot show.
+                self._claude_guide()
+                if self.guide:
+                    guide=self.guide
+                    await self._disconnect()
+                    self.guide=guide
+                    self._notice('Claude 처음 설정 필요')
+                    return
             self.code='Claude 앱 → Code에서 Decky AI Assistant 확인'
         elif key=='gemini':
             if not self.remote:
@@ -269,14 +362,17 @@ class Plugin:
                 if 'daemon status: active' in status.lower():
                     self._notice('이미 실행 중인 원격 세션 확인 필요')
                     return
+                self._mark(key)
                 await run(cli(key),'remote-control','start','--session',limit=60)
                 self.remote=True
             self.code='Antigravity의 Remote Control에서 이 기기를 선택하세요. 계정별 지원 범위가 다릅니다.'
         else:
             if not self.remote:
+                self._mark(key)
                 await run(cli(key),'remote-control','start','--json',limit=50)
                 self.remote=True
             reply=json.loads(await run(cli(key),'remote-control','pair','--json'))
+            self.qr=str(reply.get('pairingCode') or '')
             self.code=reply.get('manualPairingCode') or reply.get('manual_pairing_code') or reply.get('pairingCode') or reply.get('code') or reply.get('pairing_code') or 'ChatGPT 앱의 원격 연결에서 확인하세요'
         self.expiry=time.monotonic()+120
 
@@ -287,9 +383,10 @@ class Plugin:
             with contextlib.suppress(a.CancelledError): await self.watch
         await self._cancel()
         self.hid=False
-        self.text=self.answer=self.code=''
+        self.text=self.answer=self.code=self.qr=self.guide=''
         self._notice('꺼짐')
         await self._disconnect()
+        await self._sweep()
 
     async def action(self,op,value):
         async with self.lock:
@@ -311,7 +408,7 @@ class Plugin:
                     if not self.desktop: self._notice('데스크톱 모드에서 실행하세요')
                     else:
                         await run('/usr/bin/systemd-run','--user','--collect','/usr/bin/konsole','--hold','-e','/usr/bin/bash',str(SETUP),value)
-                        self._notice('Konsole에서 완료 후 새로고침')
+                        self._notice('Konsole에서 마친 뒤 로그인 확인을 누르세요')
                 elif op=='provider' and value in CHECK:
                     if self.on or self.remote: await self._off()
                     self.provider=value
@@ -340,6 +437,8 @@ class Plugin:
             except Exception as e:
                 self._notice('연결 실패 · 계정 및 원격 권한 확인' if op=='pair' else '연결 실패 · 로그인과 네트워크를 확인하세요')
                 decky.logger.warning('control '+op+' '+type(e).__name__)
+                # A failed start may still have left the service running.
+                if op=='pair' and not self.remote: await self._adopt()
             return await self.state()
 
     async def _uninstall(self):

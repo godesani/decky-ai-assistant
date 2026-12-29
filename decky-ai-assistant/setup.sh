@@ -14,7 +14,7 @@ fetch(){ curl -fL --proto '=https' --proto-redir '=https' --retry 2 "$1" -o "$2"
 choice=${1:-}
 if [[ -z $choice ]]; then
  echo 'Decky AI Assistant  |  설치 및 로그인'
- echo '1  Codex    2  Claude Code    3  Gemini    4  한국어 음성 인식    5  Claude 원격 준비'
+ echo '1  Codex    2  Claude Code    3  Gemini    4  한국어 음성 인식    5  Claude 휴대폰 연결 처음 설정'
  read -r -p '선택 > ' choice
 fi
 case "$choice" in
@@ -46,7 +46,12 @@ PY
    bash "$tmp/agy.sh" --dir "$HOME/.local/bin"
   fi
   agy login ;;
- 5|trust) echo "Claude Code에서 작업 폴더를 확인하고 신뢰할 경우에만 승인하세요. 이후 /exit 로 종료하세요."; claude ;;
+ 5|trust) echo "Claude Code에서 작업 폴더를 확인하고 신뢰할 경우에만 승인하세요. 이후 /exit 로 종료하세요."
+  claude
+  echo
+  echo "이어서 원격 제어를 켤지 묻습니다. 폰에서 이 기기를 조종하려면 y 를 입력하세요."
+  echo "연결 주소가 나오면 Ctrl+C 로 끄고, Decky에서 휴대폰 연결을 켜세요."
+  claude remote-control --spawn session --permission-mode default --name 'Decky AI Assistant' ;;
  4|voice)
   echo '한국어 음성 인식 · Whisper small Q5 + pywhispercpp'
   cd "$tmp"
@@ -64,4 +69,4 @@ PY
   mv "$tmp/model" "$root/ko.bin" ;;
  *) exit 2 ;;
 esac
-echo '완료 · Decky에서 로그인 상태 새로고침을 누르세요.'
+echo '완료 · Decky에서 이 AI를 고르고 로그인 확인을 누르세요.'

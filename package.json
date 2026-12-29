@@ -1,10 +1,10 @@
 {
   "name": "decky-ai-assistant",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "description": "",
   "scripts": {
     "build": "node build.cjs",
-    "test": "python3 -B test_plugin.py"
+    "test": "python3 -B test_plugin.py && node test_ui.mjs"
   },
   "keywords": [],
   "license": "MIT",
